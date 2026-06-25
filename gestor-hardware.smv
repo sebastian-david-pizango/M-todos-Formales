@@ -1,0 +1,26 @@
+MODULE main
+
+VAR
+    fase      : {estable, emergencia};
+    contador  : 0 .. 500;
+
+DEFINE
+    maxHoras := 500;
+
+ASSIGN
+    init(fase)     := estable;
+    init(contador) := 0;
+
+    next(fase) := case
+        (fase = estable) & (contador < maxHoras) : emergencia;
+        (fase = emergencia)                      : estable;
+        TRUE                                     : fase;
+    esac;
+
+    next(contador) := case
+        (fase = emergencia) & (contador < maxHoras) : contador + 1;
+        TRUE                                        : contador;
+    esac;
+
+SPEC
+    AG ((fase = emergencia) -> (contador <= maxHoras))

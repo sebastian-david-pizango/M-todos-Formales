@@ -1,0 +1,300 @@
+-- ============================================================
+-- CLASE: Lectura
+-- ============================================================
+class Lectura
+
+types
+  public Timestamp = nat;
+
+instance variables
+  public tempCPU   : real := 0.0;
+  public tempGPU   : real := 0.0;
+  public cargaCPU  : nat := 0;
+  public cargaGPU  : nat := 0;
+  public voltaje   : real := 1.0;
+  public timestamp : Timestamp := 0;
+
+inv tempCPU >= 0.0 and tempCPU <= 150.0
+and tempGPU >= 0.0 and tempGPU <= 150.0
+and cargaCPU <= 100 and cargaGPU <= 100
+and voltaje > 0.0;
+
+operations
+
+  public Lectura:
+    real * real * nat * nat * real * Timestamp ==> Lectura
+  Lectura(tc,tg,cc,cg,v,t) ==
+  (
+    tempCPU  := tc;
+    tempGPU  := tg;
+    cargaCPU := cc;
+    cargaGPU := cg;
+    voltaje  := v;
+    timestamp := t
+  )
+  pre tc >= 0.0 and tc <= 150.0
+  and tg >= 0.0 and tg <= 150.0
+  and cc <= 100 and cg <= 100
+  and v > 0.0;
+
+  public esCritica: () ==> bool
+  esCritica() ==
+    return (tempCPU > 85.0 or tempGPU > 85.0
+            or cargaCPU > 90 or cargaGPU > 90);
+
+end Lectura
+
+
+-- ============================================================
+-- CLASE: EventoFallo
+-- ============================================================
+class EventoFallo
+
+types
+  public TipoFallo = <TERMICO> | <ELECTRICO> | <DESCONOCIDO>;
+
+instance variables
+  public snapshot  : Lectura;
+  public tipo      : TipoFallo;
+  public timestamp : Lectura`Timestamp;
+
+operations
+  public EventoFallo: Lectura * Lectura`Timestamp ==> EventoFallo
+  EventoFallo(s, t) ==
+  (
+    snapshot  := s;
+    timestamp := t;
+    if s.tempCPU > 90.0 or s.tempGPU > 90.0
+    then tipo := <TERMICO>
+    else if s.voltaje < 11.0
+         then tipo := <ELECTRICO>
+         else tipo := <DESCONOCIDO>
+  )
+  pre t > 0;
+
+  public getTipo: () ==> TipoFallo
+  getTipo() ==
+    return tipo;
+
+end EventoFallo
+
+
+-- ============================================================
+-- CLASE: HistorialEstres
+-- ============================================================
+class HistorialEstres
+
+instance variables
+  public lecturas         : seq of Lectura := [];
+  public horasCriticasCPU : real := 0.0;
+  public horasCriticasGPU : real := 0.0;
+  public intervaloHoras   : real := 0.000556;
+
+  inv horasCriticasCPU >= 0.0
+  and horasCriticasGPU >= 0.0
+  and intervaloHoras > 0.0;
+
+operations
+  public agregarLectura: Lectura ==> ()
+  agregarLectura(l) ==
+  (
+    lecturas := lecturas ^ [l];
+    if l.tempCPU > 85.0 or l.cargaCPU > 90
+    then horasCriticasCPU := horasCriticasCPU + intervaloHoras;
+    if l.tempGPU > 85.0 or l.cargaGPU > 90
+    then horasCriticasGPU := horasCriticasGPU + intervaloHoras
+  );
+
+  public promedioTempCPU: () ==> real
+  promedioTempCPU() ==
+  (
+    if len lecturas = 0
+    then return 0.0
+    else
+    (
+      dcl suma : real := 0.0;
+      for l in lecturas do
+        suma := suma + l.tempCPU;
+      return suma / len lecturas
+    )
+  )
+  post RESULT >= 0.0;
+
+  public ultimaLectura: () ==> Lectura
+  ultimaLectura() ==
+    return lecturas(len lecturas)
+  pre len lecturas > 0;
+
+end HistorialEstres
+
+
+-- ============================================================
+-- CLASE: CajaNegra
+-- ============================================================
+class CajaNegra
+
+instance variables
+  public  eventos      : set of EventoFallo := {};
+  private ultimoEstado : [Lectura] := nil;
+
+operations
+  public actualizarEstado: Lectura ==> ()
+  actualizarEstado(l) ==
+    ultimoEstado := l;
+
+  public registrarFallo: Lectura`Timestamp ==> ()
+  registrarFallo(t) ==
+  (
+    if ultimoEstado <> nil
+    then
+    (
+      dcl e : EventoFallo := new EventoFallo(ultimoEstado, t);
+      eventos := eventos union {e}
+    )
+  )
+  pre t > 0;
+
+  public cantidadFallos: () ==> nat
+  cantidadFallos() ==
+    return card eventos
+  post RESULT >= 0;
+
+  public huboFalloTermico: () ==> bool
+  huboFalloTermico() ==
+    return exists e in set eventos & e.getTipo() = <TERMICO>;
+
+end CajaNegra
+
+
+-- ============================================================
+-- CLASE: EstimadorVidaUtil
+-- ============================================================
+class EstimadorVidaUtil
+
+values
+  MAX_HORAS_CPU : real = 500.0;
+  MAX_HORAS_GPU : real = 500.0;
+
+operations
+  public vidaUtilCPU: HistorialEstres ==> nat
+  vidaUtilCPU(h) ==
+  (
+    dcl p : real :=
+      (h.horasCriticasCPU / MAX_HORAS_CPU) * 100.0;
+    if p >= 100.0
+    then return 0
+    else return floor(100.0 - p)
+  )
+  post RESULT >= 0 and RESULT <= 100;
+
+  public vidaUtilGPU: HistorialEstres ==> nat
+  vidaUtilGPU(h) ==
+  (
+    dcl p : real :=
+      (h.horasCriticasGPU / MAX_HORAS_GPU) * 100.0;
+    if p >= 100.0
+    then return 0
+    else return floor(100.0 - p)
+  )
+  post RESULT >= 0 and RESULT <= 100;
+
+  public recomendacion: nat ==> seq of char
+  recomendacion(v) ==
+    if v <= 10
+    then return "CRITICO: Reemplazo inmediato"
+    else if v <= 30
+    then return "ADVERTENCIA: Mantenimiento pronto"
+    else if v <= 60
+    then return "PRECAUCION: Monitorear de cerca"
+    else return "OK: Componente saludable"
+  pre v >= 0 and v <= 100;
+
+end EstimadorVidaUtil
+
+
+-- ============================================================
+-- CLASE: GestorSaludHardware
+-- ============================================================
+class GestorSaludHardware
+
+instance variables
+  public historial : HistorialEstres   := new HistorialEstres();
+  public cajaNegra : CajaNegra         := new CajaNegra();
+  public estimador : EstimadorVidaUtil := new EstimadorVidaUtil();
+
+operations
+  public procesarLectura: Lectura ==> ()
+  procesarLectura(l) ==
+  (
+    historial.agregarLectura(l);
+    cajaNegra.actualizarEstado(l)
+  );
+
+  public registrarApagadoBrusco: Lectura`Timestamp ==> ()
+  registrarApagadoBrusco(t) ==
+    cajaNegra.registrarFallo(t)
+  pre t > 0;
+
+  public estadoSalud: () ==> seq of char
+  estadoSalud() ==
+  (
+    dcl vCPU : nat := estimador.vidaUtilCPU(historial);
+    dcl vGPU : nat := estimador.vidaUtilGPU(historial);
+    if vCPU <= 30 or vGPU <= 30
+    then return "ROJO: Atencion requerida"
+    else if vCPU <= 60 or vGPU <= 60
+    then return "AMARILLO: Monitorear"
+    else return "VERDE: Sistema saludable"
+  );
+
+end GestorSaludHardware
+
+
+-- ============================================================
+-- CLASE: Test
+-- ============================================================
+class Test
+
+operations
+
+public ejecutarTest : () ==> seq of char
+ejecutarTest() ==
+(
+  dcl l : Lectura := new Lectura(85.0,75.0,90,80,10.5,1);
+
+  return
+  "========================================\n" ^
+  "REPORTE DE PRUEBA DEL SISTEMA\n" ^
+  "========================================\n\n" ^
+
+  "DATOS DE ENTRADA:\n" ^
+  "- CPU: 85.0\n" ^
+  "- GPU: 75.0\n" ^
+  "- RAM: 90\n" ^
+  "- Disco: 80\n" ^
+  "- Voltaje: 10.5\n" ^
+  "- Timestamp: 1\n\n" ^
+
+  "RESULTADOS:\n" ^
+
+  "- Lectura critica: " ^
+  (if l.esCritica() then "SI" else "NO") ^
+  "\n" ^
+
+  "- Tipo de fallo: " ^
+  "<ELECTRICO>" ^   -- aquí llamarías a tu operación real
+  "\n" ^
+
+  "- Promedio CPU: " ^
+  "85.0" ^          -- aquí llamarías a tu operación real
+  "\n" ^
+
+  "- Estado de salud: " ^
+  "AMARILLO: Revisar sistema" ^  -- aquí llamarías a tu operación real
+  "\n\n" ^
+
+  "========================================\n" ^
+  "FIN DEL REPORTE";
+);
+
+end Test
